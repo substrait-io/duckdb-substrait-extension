@@ -82,6 +82,25 @@ SELECT * FROM from_substrait(getvariable('plan'))
 ----
 Division by zero
 
+# A NULL dividend over a zero divisor is NULL, not an error, whatever the policy says.
+statement ok
+CREATE TABLE nz (a INTEGER, b INTEGER);
+
+statement ok
+INSERT INTO nz VALUES (7, 2), (NULL, 0);
+
+statement ok
+CALL get_substrait('SELECT a // b FROM nz')
+
+statement ok
+SET VARIABLE null_dividend = (SELECT * FROM get_substrait('SELECT a // b AS q FROM nz'));
+
+query I
+SELECT q FROM from_substrait(getvariable('null_dividend')) ORDER BY q NULLS LAST
+----
+3
+NULL
+
 # An external plan that asks for NULL on a zero divisor gets it.
 query I
 SELECT q FROM from_substrait_json('{"extensions":[{"extensionFunction":{"functionAnchor":1,"name":"divide:i32_i32","extensionUrnReference":1}}],"relations":[{"root":{"input":{"project":{"common":{"emit":{"outputMapping":[2]}},"input":{"read":{"baseSchema":{"names":["a","b"],"struct":{"types":[{"i32":{"nullability":"NULLABILITY_NULLABLE"}},{"i32":{"nullability":"NULLABILITY_NULLABLE"}}],"nullability":"NULLABILITY_REQUIRED"}},"projection":{"select":{"structItems":[{},{"field":1}]},"maintainSingularStruct":true},"namedTable":{"names":["z"]}}},"expressions":[{"scalarFunction":{"functionReference":1,"outputType":{"i32":{"nullability":"NULLABILITY_NULLABLE"}},"arguments":[{"value":{"selection":{"directReference":{"structField":{}},"rootReference":{}}}},{"value":{"selection":{"directReference":{"structField":{"field":1}},"rootReference":{}}}}],"options":[{"name":"on_division_by_zero","preference":["NULL"]}]}}]}},"names":["q"]}}],"version":{"minorNumber":102,"producer":"DuckDB"},"extensionUrns":[{"extensionUrnAnchor":1,"urn":"extension:io.substrait:functions_arithmetic"}]}') ORDER BY q NULLS LAST

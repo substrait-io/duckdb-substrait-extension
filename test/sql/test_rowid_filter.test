@@ -1,0 +1,18 @@
+# name: test/sql/test_rowid_filter.test
+# description: A table filter on rowid has no column in the ReadRel's base schema, so the export says so
+# group: [sql]
+
+require substrait
+
+statement ok
+CREATE TABLE r AS SELECT range::INTEGER AS a FROM range(100);
+
+statement error
+CALL get_substrait('SELECT a FROM r WHERE rowid < 10')
+----
+Table filters on virtual columns such as rowid are not supported
+
+statement error
+CALL get_substrait_json('SELECT a FROM r WHERE rowid BETWEEN 5 AND 10')
+----
+Table filters on virtual columns such as rowid are not supported

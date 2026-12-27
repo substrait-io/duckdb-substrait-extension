@@ -1119,6 +1119,10 @@ substrait::Expression *DuckDBToSubstrait::TransformMultiColumnFilter(const Table
 	}
 	filter_columns.clear();
 	for (auto &column_index : expr_filter.column_indexes) {
+		if (column_ids[column_index].IsVirtualColumn()) {
+			throw NotImplementedException(
+			    "Table filters on virtual columns such as rowid are not supported in the to_substrait function");
+		}
 		filter_columns.push_back(column_ids[column_index]);
 	}
 	auto s_expr = make_uniq<substrait::Expression>();
@@ -2558,6 +2562,10 @@ substrait::Rel *DuckDBToSubstrait::TransformGet(LogicalOperator &dop) {
 		for (auto &in : table_filters) {
 			// The column may reach into a struct field (a pushed-down extract); the filter tests that field.
 			auto &column = column_ids[in.GetIndex()];
+			if (column.IsVirtualColumn()) {
+				throw NotImplementedException(
+				    "Table filters on virtual columns such as rowid are not supported in the to_substrait function");
+			}
 			auto field_type = ScanColumnType(column, dget.returned_types);
 			filter_columns.assign(1, column);
 			filters.push_back(TransformFilter(column.GetPrimaryIndex(), field_type, in.Filter(), field_type));

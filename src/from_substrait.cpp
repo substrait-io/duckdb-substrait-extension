@@ -655,6 +655,7 @@ unique_ptr<ParsedExpression> SubstraitToDuckDB::TransformDivide(const substrait:
 		throw InvalidInputException("divide with on_division_by_zero IEEE needs a floating-point result, not %s",
 		                            output_type.ToString());
 	}
+	auto dividend = children[0]->Copy();
 	auto divisor = children[1]->Copy();
 	unique_ptr<ParsedExpression> result =
 	    make_uniq<FunctionExpression>(Identifier(integral ? "//" : "/"), std::move(children));
@@ -666,6 +667,11 @@ unique_ptr<ParsedExpression> SubstraitToDuckDB::TransformDivide(const substrait:
 		zero_divisor.when_expr = make_uniq<ComparisonExpression>(ExpressionType::COMPARE_EQUAL, std::move(divisor),
 		                                                         ConstantExpression::FromValue(Value::INTEGER(0)));
 		if (StringUtil::CIEquals(policy, "ERROR")) {
+			// A NULL dividend gives NULL, not an error, as every division does.
+			auto dividend_present =
+			    make_uniq<OperatorExpression>(ExpressionType::OPERATOR_IS_NOT_NULL, std::move(dividend));
+			zero_divisor.when_expr = make_uniq<ConjunctionExpression>(
+			    ExpressionType::CONJUNCTION_AND, std::move(zero_divisor.when_expr), std::move(dividend_present));
 			vector<unique_ptr<ParsedExpression>> error_args;
 			error_args.push_back(ConstantExpression::FromValue(
 			    Value("Division by zero in a Substrait divide with on_division_by_zero ERROR")));
