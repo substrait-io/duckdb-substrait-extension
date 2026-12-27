@@ -39,6 +39,9 @@ public:
 	//! Serializes the substrait plan to a string
 	string SerializeToString() const;
 	string SerializeToJson() const;
+	//! Throws if the plan references a virtual scan column such as rowid, which Substrait cannot express.
+	//! Must run before column bindings are resolved.
+	static void VerifyNoVirtualColumnReferences(LogicalOperator &plan);
 
 private:
 	//! Transform DuckDB Plan to Substrait Plan

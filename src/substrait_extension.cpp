@@ -99,6 +99,9 @@ struct ToSubstraitFunctionData : public TableFunctionData {
 		// if any other pass introduces an empty-result node in the future,
 		// it won't cascade into a fully-folded plan.
 		disabled_optimizers.insert(OptimizerType::EMPTY_RESULT_PULLUP);
+		// LATE_MATERIALIZATION rewrites Top-N, limit and sample queries to re-fetch
+		// columns by joining scans on rowid. Substrait reads have no row id column.
+		disabled_optimizers.insert(OptimizerType::LATE_MATERIALIZATION);
 		// If error(varchar) gets implemented in substrait this can be removed
 		DBConfig::GetConfig(context).SetOption(ScalarSubqueryErrorOnMultipleRowsSetting::Name, false);
 		DBConfig::GetConfig(context).options.disabled_optimizers = disabled_optimizers;
@@ -123,6 +126,7 @@ struct ToSubstraitFunctionData : public TableFunctionData {
 				plan = optimizer.Optimize(std::move(plan));
 			}
 
+			DuckDBToSubstrait::VerifyNoVirtualColumnReferences(*plan);
 			plan->ResolveOperatorTypes();
 			ColumnBindingResolver verifier(true);
 			verifier.VisitOperator(*plan);
