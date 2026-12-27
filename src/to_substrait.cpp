@@ -24,7 +24,9 @@
 #include "duckdb/planner/filter/dynamic_filter.hpp"
 #include "duckdb/planner/filter/struct_filter.hpp"
 #include "duckdb/planner/filter/table_filter_functions.hpp"
+#include "duckdb/planner/column_binding_map.hpp"
 #include "duckdb/planner/joinside.hpp"
+#include "duckdb/planner/logical_operator_visitor.hpp"
 #include "duckdb/planner/operator/list.hpp"
 #include "duckdb/planner/operator/logical_set_operation.hpp"
 #include "duckdb/planner/table_filter.hpp"
@@ -2524,6 +2526,61 @@ substrait::Rel *DuckDBToSubstrait::TransformEmptyResult(LogicalOperator &dop) {
 	return get_rel.release();
 }
 
+namespace {
+
+//! Finds expressions that reference a scan's virtual columns (such as rowid). A Substrait read can only
+//! produce the columns of its base schema, so such a reference has no Substrait equivalent.
+class VirtualColumnReferenceFinder : public LogicalOperatorVisitor {
+public:
+	void CollectVirtualColumns(LogicalOperator &op) {
+		if (op.type == LogicalOperatorType::LOGICAL_GET) {
+			auto &get = op.Cast<LogicalGet>();
+			auto &column_ids = get.GetColumnIds();
+			for (idx_t col_idx = 0; col_idx < column_ids.size(); col_idx++) {
+				if (column_ids[col_idx].IsVirtualColumn()) {
+					virtual_columns.insert(ColumnBinding(get.table_index, ProjectionIndex(col_idx)));
+				}
+			}
+		}
+		for (auto &child : op.children) {
+			CollectVirtualColumns(*child);
+		}
+	}
+
+	void VisitOperator(LogicalOperator &op) override {
+		switch (op.type) {
+		case LogicalOperatorType::LOGICAL_DELETE:
+		case LogicalOperatorType::LOGICAL_UPDATE:
+			// These locate their target rows by row id, which a Substrait WriteRel expresses through its
+			// input rows instead.
+			VisitOperatorChildren(op);
+			break;
+		default:
+			LogicalOperatorVisitor::VisitOperator(op);
+			break;
+		}
+	}
+
+	unique_ptr<Expression> VisitReplace(BoundColumnRefExpression &expr, unique_ptr<Expression> *expr_ptr) override {
+		if (virtual_columns.find(expr.Binding()) != virtual_columns.end()) {
+			throw NotImplementedException(
+			    "Virtual columns such as rowid are not supported in the to_substrait function");
+		}
+		return nullptr;
+	}
+
+private:
+	column_binding_set_t virtual_columns;
+};
+
+} // namespace
+
+void DuckDBToSubstrait::VerifyNoVirtualColumnReferences(LogicalOperator &plan) {
+	VirtualColumnReferenceFinder finder;
+	finder.CollectVirtualColumns(plan);
+	finder.VisitOperator(plan);
+}
+
 substrait::Rel *DuckDBToSubstrait::TransformGet(LogicalOperator &dop) {
 	auto get_rel = make_uniq<substrait::Rel>();
 	auto &dget = dop.Cast<LogicalGet>();
@@ -2609,9 +2666,9 @@ substrait::Rel *DuckDBToSubstrait::TransformGet(LogicalOperator &dop) {
 		// cannot express that, so read the full columns and wrap the read in a
 		// projection that performs the extraction.
 		for (auto column : output_columns) {
-			if (column->IsRowIdColumn()) {
-				throw NotImplementedException("Row id columns combined with struct extract pushdown are not "
-				                              "supported in the to_substrait function");
+			if (column->IsVirtualColumn()) {
+				throw NotImplementedException("Virtual columns such as rowid combined with struct extract pushdown "
+				                              "are not supported in the to_substrait function");
 			}
 		}
 		// Read each referenced base column once, in order of first occurrence
@@ -2642,29 +2699,18 @@ substrait::Rel *DuckDBToSubstrait::TransformGet(LogicalOperator &dop) {
 		projection->set_maintain_singular_struct(true);
 		auto select = projection->mutable_select();
 		for (auto column : output_columns) {
-			// The two branches below are intentionally asymmetric for row id columns.
-			// When the scan has a pushed-down projection (projection_ids) -- e.g. under
-			// late materialization, where a TopN/Limit scan reads the sort column plus a
-			// row id and re-fetches the rest by row id -- the mask must contain one struct
-			// item per projected column to stay positionally aligned with the projection.
-			// A row id is not a real base-schema column, so it gets a placeholder item
-			// with the default field (0); dropping it misaligns downstream references and
-			// breaks round-tripping (see test_substrait_topn / test_limit). Without a
-			// projection the mask is built only from the real columns, so row ids are
-			// skipped entirely.
-			if (!dget.projection_ids.empty()) {
-				auto struct_item = select->add_struct_items();
-				if (!column->IsRowIdColumn()) {
-					struct_item->set_field(static_cast<int32_t>(column->GetPrimaryIndex()));
-				}
-			} else if (!column->IsRowIdColumn()) {
-				auto struct_item = select->add_struct_items();
+			// The mask needs one struct item per output column to keep downstream field
+			// references aligned. A virtual column (such as rowid) is not part of the base
+			// schema, so it gets a placeholder item with the default field (0). DuckDB
+			// scans a virtual column without referencing it when a query needs only the
+			// row count (e.g. count(*)); VerifyNoVirtualColumnReferences rejects plans
+			// that read its value.
+			auto struct_item = select->add_struct_items();
+			if (!column->IsVirtualColumn()) {
 				struct_item->set_field(static_cast<int32_t>(column->GetPrimaryIndex()));
 			}
 		}
-		if (select->struct_items_size() != 0) {
-			sget->set_allocated_projection(projection.release());
-		}
+		sget->set_allocated_projection(projection.release());
 	}
 
 	// Add Table Schema

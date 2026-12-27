@@ -1,0 +1,71 @@
+# name: test/sql/test_rowid.test
+# description: Test that rowid references are rejected and placeholder rowid scans keep column positions
+# group: [sql]
+
+require substrait
+
+statement ok
+SET substrait_verify_roundtrip = true
+
+# Row ids differ from every column value so a misplaced reference changes the results.
+statement ok
+CREATE TABLE r AS SELECT (1000 - range)::INT AS a, (range * 3)::INT AS b FROM range(100);
+
+statement ok
+CREATE TABLE s AS SELECT (range + 50)::INT AS c, (range * 2)::INT AS d FROM range(5);
+
+# Column a repeats, so a join on a misplaced row id matches the wrong rows.
+statement ok
+CREATE TABLE t AS SELECT (range % 3)::INT AS a, range::INT AS b, (range * 2)::INT AS c, range::VARCHAR AS e FROM range(100);
+
+# Substrait reads have no row id column, so plans that read it are rejected.
+statement error
+CALL get_substrait('SELECT a FROM r WHERE rowid < b')
+----
+Virtual columns such as rowid are not supported in the to_substrait function
+
+statement error
+CALL get_substrait_json('SELECT a FROM r WHERE rowid < b')
+----
+Virtual columns such as rowid are not supported in the to_substrait function
+
+statement error
+CALL get_substrait('SELECT rowid, b FROM r')
+----
+Virtual columns such as rowid are not supported in the to_substrait function
+
+statement error
+CALL get_substrait('SELECT max(rowid) FROM r')
+----
+Virtual columns such as rowid are not supported in the to_substrait function
+
+statement error
+CALL get_substrait('SELECT a FROM r WHERE rowid < b', enable_optimizer := false)
+----
+Virtual columns such as rowid are not supported in the to_substrait function
+
+statement error
+CALL get_substrait('SELECT b FROM r WHERE rowid < 5')
+----
+Table filters on virtual columns such as rowid are not supported in the to_substrait function
+
+# A scan that only counts rows reads a placeholder rowid that nothing references.
+statement ok
+CALL get_substrait('SELECT count(*) FROM r')
+
+# The placeholder must keep its position so the other join side stays aligned.
+statement ok
+CALL get_substrait('SELECT count(*), sum(s.d) FROM r, s')
+
+statement ok
+CALL get_substrait('SELECT s.d FROM r, s')
+
+statement ok
+CALL get_substrait('SELECT s.d FROM r, s', enable_optimizer := false)
+
+# Late materialization would re-fetch columns with a join on rowid.
+statement ok
+CALL get_substrait('SELECT c, e FROM t ORDER BY b DESC LIMIT 3')
+
+statement ok
+CALL get_substrait('SELECT c, e FROM t ORDER BY b LIMIT 3 OFFSET 2')
