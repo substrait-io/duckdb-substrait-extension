@@ -1891,6 +1891,9 @@ shared_ptr<Relation> SubstraitToDuckDB::TransformReadOp(const substrait::Rel &so
 	if (sget.has_named_table()) {
 		auto &named_table = sget.named_table();
 		auto names_size = named_table.names_size();
+		if (names_size == 0) {
+			throw InvalidInputException("Substrait named_table must contain at least one name");
+		}
 		string table_name;
 		string schema_name = DEFAULT_SCHEMA;
 		string catalog_name = "";
