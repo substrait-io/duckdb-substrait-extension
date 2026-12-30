@@ -1616,7 +1616,9 @@ shared_ptr<Relation> SubstraitToDuckDB::TransformAggregateOp(const substrait::Re
 				if (ref_idx < (uint32_t)sop.aggregate().grouping_expressions_size()) {
 					grouping_set.insert(ProjectionIndex(ref_idx));
 				} else {
-					throw InternalException("Invalid expression reference index in grouping");
+					throw InvalidInputException("Substrait grouping set references grouping expression %d, but the "
+					                            "aggregate has %d grouping expressions",
+					                            ref_idx, sop.aggregate().grouping_expressions_size());
 				}
 			}
 			group_node.grouping_sets.push_back(grouping_set);
