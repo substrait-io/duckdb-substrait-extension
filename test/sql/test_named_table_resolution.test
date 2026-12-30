@@ -70,3 +70,15 @@ query I
 SELECT * FROM from_substrait_json(named_table_plan(['db', 't']))
 ----
 99
+
+# A named table without any names is rejected. It used to read past the end of the empty name
+# list and crash the process.
+statement error
+SELECT * FROM from_substrait_json('{"relations":[{"root":{"input":{"read":{"namedTable":{}}}}}]}')
+----
+Invalid Input Error: Substrait named_table must contain at least one name
+
+statement error
+SELECT * FROM from_substrait(from_hex('1a0812060a040a023a00'))
+----
+Invalid Input Error: Substrait named_table must contain at least one name
