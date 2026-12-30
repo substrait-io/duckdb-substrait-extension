@@ -33,3 +33,18 @@ statement error
 CALL from_substrait_json('{"relations":[{"root":{"input":{},"names":["a"]}}],"version":{"minorNumber":98,"producer":"test"}}')
 ----
 Unsupported relation type
+
+# Grouping sets index into the aggregate's grouping expressions. An index without a matching
+# expression is a mistake in the plan, so it must not be reported as an INTERNAL Error.
+
+# No grouping expressions at all
+statement error
+SELECT * FROM from_substrait_json('{"relations":[{"root":{"input":{"aggregate":{"input":{"read":{"namedTable":{"names":["t1"]}}},"groupings":[{"expressionReferences":[0]}]}}}}]}')
+----
+Invalid Input Error: Substrait grouping set references grouping expression 0, but the aggregate has 0 grouping expressions
+
+# One grouping expression, index one past the end
+statement error
+SELECT * FROM from_substrait_json('{"relations":[{"root":{"input":{"aggregate":{"input":{"read":{"namedTable":{"names":["t1"]}}},"groupingExpressions":[{"selection":{"directReference":{"structField":{}},"rootReference":{}}}],"groupings":[{"expressionReferences":[1]}]}}}}]}')
+----
+Invalid Input Error: Substrait grouping set references grouping expression 1, but the aggregate has 1 grouping expressions
