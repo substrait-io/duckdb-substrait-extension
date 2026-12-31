@@ -1364,7 +1364,8 @@ substrait::Rel *DuckDBToSubstrait::TransformProjection(LogicalOperator &dop) {
 			t_index++;
 		}
 	}
-	if (need_output_mapping) {
+	// without a mapping, only the input columns and then the expressions are output, so a repeated column is lost
+	if (need_output_mapping || output_mapping.size() != child_column_count + t_index) {
 		if (sproj->expressions_size() == 0) {
 			// atleast one expression should be there, add zeroth column as dummy expression
 			CreateFieldRef(sproj->add_expressions(), 0);
