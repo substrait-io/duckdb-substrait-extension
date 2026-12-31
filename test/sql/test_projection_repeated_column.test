@@ -11,40 +11,49 @@ statement ok
 CREATE TABLE t AS FROM (VALUES (0, 2.0::DOUBLE), (1, 3.0)) t(i, a)
 
 statement ok
-SET VARIABLE p = (SELECT json FROM get_substrait_json('SELECT i, a, a AS b FROM t'))
+SET VARIABLE plan = (SELECT json FROM get_substrait_json('SELECT i, a, a AS b FROM t'))
 
 query IRR rowsort
-FROM from_substrait_json(getvariable('p'))
+FROM from_substrait_json(getvariable('plan'))
 ----
 0	2.0	2.0
 1	3.0	3.0
 
 statement ok
-SET VARIABLE p = (SELECT json FROM get_substrait_json('SELECT i, a, i AS b FROM t'))
+SET VARIABLE plan = (SELECT json FROM get_substrait_json('SELECT i, a, i AS b FROM t'))
 
 query IRI rowsort
-FROM from_substrait_json(getvariable('p'))
+FROM from_substrait_json(getvariable('plan'))
 ----
 0	2.0	0
 1	3.0	1
 
 # The repeated column can also follow a computed one.
 statement ok
-SET VARIABLE p = (SELECT json FROM get_substrait_json('SELECT i, a, a + 1 AS z, a AS b FROM t'))
+SET VARIABLE plan = (SELECT json FROM get_substrait_json('SELECT i, a, a + 1 AS z, a AS b FROM t'))
 
 query IRRR rowsort
-FROM from_substrait_json(getvariable('p'))
+FROM from_substrait_json(getvariable('plan'))
 ----
 0	2.0	3.0	2.0
 1	3.0	4.0	3.0
 
-# Relations that read the projection refer to the repeated column by position.
-# The optimizer would remove this projection.
+# A computed column after the repeated one must not take its place.
 statement ok
-SET VARIABLE p = (SELECT json FROM get_substrait_json('WITH u AS (SELECT i, a AS a2, a AS b2, 9.0 AS c2 FROM t) SELECT p.b2 * q.b2 AS y FROM u p JOIN u q ON p.i = q.i', enable_optimizer=false))
+SET VARIABLE plan = (SELECT json FROM get_substrait_json('SELECT i, a, a AS b, a + 1 AS z FROM t'))
 
-query R rowsort
-FROM from_substrait_json(getvariable('p'))
+query IRRR rowsort
+SELECT i, a, b, z FROM from_substrait_json(getvariable('plan'))
 ----
-4.0
-9.0
+0	2.0	2.0	3.0
+1	3.0	3.0	4.0
+
+# Relations that read the projection refer to the repeated column by position.
+statement ok
+SET VARIABLE plan = (SELECT json FROM get_substrait_json('WITH u AS (SELECT i, a AS a2, a AS b2, 9.0 AS c2 FROM t) SELECT p.b2 * q.b2 AS y, q.a2 FROM u p JOIN u q ON p.i = q.i'))
+
+query RR rowsort
+FROM from_substrait_json(getvariable('plan'))
+----
+4.0	2.0
+9.0	3.0
